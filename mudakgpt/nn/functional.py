@@ -1,0 +1,29 @@
+import numpy as np
+
+
+def softmax(x: np.ndarray) -> np.ndarray:
+    x = x - np.max(x, axis=-1, keepdims=True)
+    exp = np.exp(x)
+    return exp / np.sum(exp, axis=-1, keepdims=True)
+
+
+def softmax_backward(probabilities: np.ndarray, grad_output: np.ndarray) -> np.ndarray:
+    return probabilities * (grad_output - np.sum(grad_output * probabilities, axis=-1, keepdims=True))
+
+
+def causal_mask(x: np.ndarray) -> np.ndarray:
+    mask = np.triu(np.ones(x.shape, dtype=bool), k=1)
+    return np.where(mask, -np.inf, x)
+
+
+def gelu(x: np.ndarray) -> np.ndarray:
+    return x / 2 * (1 + np.tanh(np.sqrt(2 / np.pi) * (x + 0.044715 * x**3)))
+
+
+def gelu_backward(x: np.ndarray, grad_output: np.ndarray) -> np.ndarray:
+    u = np.sqrt(2/np.pi) * (x + 0.044715 * x**3)
+    t = np.tanh(u)
+
+    derivative = (1 + t) / 2 + x/2 * (1-t**2)*np.sqrt(2/np.pi)*(1 + 3 * 0.044715 * x**2)
+
+    return grad_output * derivative
