@@ -48,6 +48,8 @@ def export(folder: Path) -> None:
     tokenizer = json.loads((folder / "tokenizer.json").read_text(encoding="utf-8"))
     model = load_model(folder / "mudakV1.npz", len(tokenizer["vocab"]))
     config = model.config
+    if config.norm_type != "layernorm":
+        raise ValueError("The GPT-2 GGUF exporter requires LayerNorm. Use the RMSNorm NPZ with main.py.")
     backbone = model.backbone
 
     writer = gguf.GGUFWriter(folder / "mudakV1.gguf", "gpt2")

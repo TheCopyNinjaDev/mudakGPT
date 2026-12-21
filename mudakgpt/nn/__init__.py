@@ -1,10 +1,10 @@
 from .attention import MultiHeadAttention, SelfAttention
 from .embeddings import Embedding, PositionalEmbedding
 from .feed_forward import FeedForward
-from .layers import LayerNorm, Linear
+from .layers import LayerNorm, Linear, RMSNorm
 from .module import Module
 
 __all__ = [
-    "Embedding", "FeedForward", "LayerNorm", "Linear", "Module",
+    "Embedding", "FeedForward", "LayerNorm", "RMSNorm", "Linear", "Module",
     "MultiHeadAttention", "PositionalEmbedding", "SelfAttention",
 ]

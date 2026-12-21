@@ -1,6 +1,6 @@
 import numpy as np
 
-from ...nn import FeedForward, LayerNorm, Module, MultiHeadAttention
+from ...nn import FeedForward, LayerNorm, Module, MultiHeadAttention, RMSNorm
 
 
 class TransformerBlock(Module):
@@ -8,11 +8,12 @@ class TransformerBlock(Module):
         self,
         embedding_dim: int,
         num_heads: int,
-        hidden_dim: int
+        hidden_dim: int,
+        norm_layer: type[LayerNorm] | type[RMSNorm] = LayerNorm,
     ):
-        self.layer_norm1 = LayerNorm(embedding_dim)
+        self.layer_norm1 = norm_layer(embedding_dim)
         self.attention = MultiHeadAttention(embedding_dim, num_heads)
-        self.layer_norm2 = LayerNorm(embedding_dim)
+        self.layer_norm2 = norm_layer(embedding_dim)
         self.mlp = FeedForward(embedding_dim, hidden_dim)
 
     def forward(self, x: np.ndarray) -> np.ndarray:

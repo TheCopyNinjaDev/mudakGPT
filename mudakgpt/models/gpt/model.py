@@ -1,6 +1,6 @@
 import numpy as np
 
-from ...nn import Embedding, LayerNorm, Linear, Module, PositionalEmbedding
+from ...nn import Embedding, LayerNorm, Linear, Module, PositionalEmbedding, RMSNorm
 from .block import TransformerBlock
 from .config import ModelConfig
 
@@ -9,14 +9,21 @@ class GPTBackbone(Module):
     """Causal decoder returning a hidden vector for every input token."""
 
     def __init__(self, config: ModelConfig):
+        if config.norm_type == "rmsnorm":
+            norm_layer = RMSNorm
+        elif config.norm_type == "layernorm":
+            norm_layer = LayerNorm
+        else:
+            raise ValueError(f"Unknown normalization: {config.norm_type}")
+
         dim = config.embedding_dim
         self.token_embedding = Embedding(config.vocab_size, dim)
         self.position_embedding = PositionalEmbedding(config.max_seq_len, dim)
         self.blocks = [
-            TransformerBlock(dim, config.num_heads, config.hidden_dim)
+            TransformerBlock(dim, config.num_heads, config.hidden_dim, norm_layer)
             for _ in range(config.num_layers)
         ]
-        self.final_norm = LayerNorm(dim)
+        self.final_norm = norm_layer(dim)
 
     def forward(self, token_ids: np.ndarray) -> np.ndarray:
         x = self.token_embedding.forward(token_ids)

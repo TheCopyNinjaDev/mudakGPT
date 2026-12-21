@@ -15,7 +15,7 @@ def save_weights(model: Mudak, path: str | Path) -> None:
 def _restore(model: Mudak, archive) -> None:
     # Original V1 archives only stored param_0, param_1, ... in construction order.
     legacy = "config" not in archive
-    if not legacy and json.loads(archive["config"].item()) != asdict(model.config):
+    if not legacy and ModelConfig(**json.loads(archive["config"].item())) != model.config:
         raise ValueError("Checkpoint architecture does not match model")
 
     expected = {

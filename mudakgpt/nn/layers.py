@@ -57,3 +57,28 @@ class LayerNorm(Module):
         grad_input = grad_output * self.gamma
 
         return 1 / self.std * (grad_input - np.mean(grad_input, axis=-1, keepdims=True) - self.x_norm * np.mean(grad_input * self.x_norm, axis=-1, keepdims=True))
+
+
+class RMSNorm(Module):
+    """Normalize the last axis by its root mean square, without centering."""
+
+    def __init__(self, embedding_dim: int, eps: float = 1e-5):
+        self.eps = eps
+        self.gamma = np.ones(embedding_dim)
+        self.grad_gamma = np.zeros_like(self.gamma)
+
+    def local_parameters(self):
+        yield "weight", self.gamma, self.grad_gamma
+
+    def forward(self, x: np.ndarray) -> np.ndarray:
+        self.rms = np.sqrt(np.mean(x ** 2, axis=-1, keepdims=True) + self.eps)
+        self.x_norm = x / self.rms
+        return self.gamma * self.x_norm
+
+    def backward(self, grad_output: np.ndarray) -> np.ndarray:
+        axes = tuple(range(grad_output.ndim - 1))
+        self.grad_gamma[:] += np.sum(grad_output * self.x_norm, axis=axes)
+
+        g = grad_output * self.gamma
+        projection = np.mean(g * self.x_norm, axis=-1, keepdims=True)
+        return (g - self.x_norm * projection) / self.rms
