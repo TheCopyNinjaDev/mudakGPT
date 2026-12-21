@@ -1,6 +1,6 @@
 import numpy as np
 
-from ...nn import Embedding, LayerNorm, Linear, Module, PositionalEmbedding, RMSNorm
+from ...nn import Embedding, LayerNorm, Linear, Module, PositionalEmbedding, RMSNorm, RotaryEmbedding
 from .block import TransformerBlock
 from .config import ModelConfig
 
@@ -18,18 +18,28 @@ class GPTBackbone(Module):
 
         dim = config.embedding_dim
         self.token_embedding = Embedding(config.vocab_size, dim)
-        self.position_embedding = PositionalEmbedding(config.max_seq_len, dim)
+        if config.num_heads <= 0 or dim % config.num_heads:
+            raise ValueError("num_heads must be positive and divide embedding_dim")
+        self.position_embedding = None
+        rope = None
+        if config.use_rope:
+            rope = RotaryEmbedding(dim // config.num_heads, config.max_seq_len)
+        else:
+            self.position_embedding = PositionalEmbedding(config.max_seq_len, dim)
         self.blocks = [
-            TransformerBlock(dim, config.num_heads, config.hidden_dim, norm_layer)
+            TransformerBlock(dim, config.num_heads, config.hidden_dim, norm_layer, rope)
             for _ in range(config.num_layers)
         ]
         self.final_norm = norm_layer(dim)
 
-    def forward(self, token_ids: np.ndarray) -> np.ndarray:
+    def forward(self, token_ids: np.ndarray, offset: int = 0) -> np.ndarray:
         x = self.token_embedding.forward(token_ids)
-        x = x + self.position_embedding.forward(token_ids.shape[-1])
+        if self.position_embedding is not None:
+            if offset:
+                raise ValueError("Nonzero offset requires RoPE")
+            x = x + self.position_embedding.forward(token_ids.shape[-1])
         for block in self.blocks:
-            x = block.forward(x)
+            x = block.forward(x, offset)
         return self.final_norm.forward(x)
 
     def backward(self, gradient: np.ndarray) -> None:
@@ -37,7 +47,8 @@ class GPTBackbone(Module):
         for block in reversed(self.blocks):
             gradient = block.backward(gradient)
         self.token_embedding.backward(gradient)
-        self.position_embedding.backward(gradient)
+        if self.position_embedding is not None:
+            self.position_embedding.backward(gradient)
 
 
 class Mudak(Module):
@@ -48,8 +59,8 @@ class Mudak(Module):
         self.backbone = GPTBackbone(config)
         self.lm_head = Linear(config.embedding_dim, config.vocab_size)
 
-    def forward(self, token_ids: np.ndarray) -> np.ndarray:
-        return self.lm_head.forward(self.backbone.forward(token_ids))
+    def forward(self, token_ids: np.ndarray, offset: int = 0) -> np.ndarray:
+        return self.lm_head.forward(self.backbone.forward(token_ids, offset))
 
     def backward(self, gradient: np.ndarray) -> None:
         self.backbone.backward(self.lm_head.backward(gradient))

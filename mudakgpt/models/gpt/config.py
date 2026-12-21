@@ -13,9 +13,12 @@ class ModelConfig:
     hidden_dim: int
     num_layers: int
     norm_type: NormType = "layernorm"
+    use_rope: bool = True
 
 
-def mudak_v1_config(vocab_size: int, *, norm_type: NormType = "layernorm") -> ModelConfig:
+def mudak_v1_config(
+    vocab_size: int, *, norm_type: NormType = "layernorm", use_rope: bool = True
+) -> ModelConfig:
     return ModelConfig(
         vocab_size=vocab_size,
         embedding_dim=32,
@@ -24,4 +27,5 @@ def mudak_v1_config(vocab_size: int, *, norm_type: NormType = "layernorm") -> Mo
         hidden_dim=128,
         num_layers=2,
         norm_type=norm_type,
+        use_rope=use_rope,
     )

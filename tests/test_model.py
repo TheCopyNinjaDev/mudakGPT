@@ -61,8 +61,11 @@ class ModelTests(unittest.TestCase):
     def test_v1_legacy_weights(self):
         from mudakgpt.data import Tokenizer
 
-        tokenizer = Tokenizer.load(ROOT / "tokenizer.json")
-        model = Mudak(mudak_v1_config(tokenizer.vocab_size))
+        tokenizer = Tokenizer.load(str(ROOT / "tokenizer.json"))
+        model = Mudak(mudak_v1_config(tokenizer.vocab_size, use_rope=False))
         load_weights(model, ROOT / "mudakV1.npz")
+        restored = load_model(ROOT / "mudakV1.npz", tokenizer.vocab_size)
+        self.assertFalse(restored.config.use_rope)
+        np.testing.assert_array_equal(restored.forward(self.x), model.forward(self.x))
         self.assertEqual(len(model.parameters()), 74)
         self.assertTrue(np.isfinite(model.forward(tokenizer.encode("Привет"))).all())

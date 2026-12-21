@@ -12,10 +12,17 @@ def save_weights(model: Mudak, path: str | Path) -> None:
     np.savez(path, config=json.dumps(asdict(model.config)), allow_pickle=False, **tensors)
 
 
+def _read_config(archive) -> ModelConfig:
+    config = json.loads(archive["config"].item())
+    # Checkpoints saved before RoPE always used learned positions.
+    config.setdefault("use_rope", False)
+    return ModelConfig(**config)
+
+
 def _restore(model: Mudak, archive) -> None:
     # Original V1 archives only stored param_0, param_1, ... in construction order.
     legacy = "config" not in archive
-    if not legacy and ModelConfig(**json.loads(archive["config"].item())) != model.config:
+    if not legacy and _read_config(archive) != model.config:
         raise ValueError("Checkpoint architecture does not match model")
 
     expected = {
@@ -44,9 +51,9 @@ def load_weights(model: Mudak, path: str | Path) -> None:
 def load_model(path: str | Path, vocab_size: int) -> Mudak:
     with np.load(path, allow_pickle=False) as archive:
         if "config" in archive:
-            config = ModelConfig(**json.loads(archive["config"].item()))
+            config = _read_config(archive)
         else:
-            config = mudak_v1_config(vocab_size)
+            config = mudak_v1_config(vocab_size, use_rope=False)
         if config.vocab_size != vocab_size:
             raise ValueError("Tokenizer vocabulary size does not match checkpoint")
         model = Mudak(config)

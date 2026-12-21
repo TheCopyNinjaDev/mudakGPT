@@ -51,6 +51,8 @@ def export(folder: Path) -> None:
     if config.norm_type != "layernorm":
         raise ValueError("The GPT-2 GGUF exporter requires LayerNorm. Use the RMSNorm NPZ with main.py.")
     backbone = model.backbone
+    if backbone.position_embedding is None:
+        raise ValueError("The GPT-2 GGUF exporter requires learned positions. Use the RoPE NPZ with main.py.")
 
     writer = gguf.GGUFWriter(folder / "mudakV1.gguf", "gpt2")
     writer.add_name("Mudak V1")
