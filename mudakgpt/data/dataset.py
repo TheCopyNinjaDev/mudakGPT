@@ -1,3 +1,5 @@
+from collections.abc import Iterator
+
 import numpy as np
 
 from .tokenizer import Tokenizer
@@ -10,6 +12,10 @@ class Dataset:
 
     def __len__(self) -> int:
         return max(0, len(self.tokens) - self.seq_len)
+
+    def __iter__(self) -> Iterator[tuple[np.ndarray, np.ndarray]]:
+        for index in range(len(self)):
+            yield self[index]
 
     def __getitem__(self, index: int) -> tuple[np.ndarray, np.ndarray]:
         if not 0 <= index < len(self):

@@ -20,7 +20,7 @@ class GPTBackbone(Module):
 
     def forward(self, token_ids: np.ndarray) -> np.ndarray:
         x = self.token_embedding.forward(token_ids)
-        x = x + self.position_embedding.forward(len(token_ids))
+        x = x + self.position_embedding.forward(token_ids.shape[-1])
         for block in self.blocks:
             x = block.forward(x)
         return self.final_norm.forward(x)

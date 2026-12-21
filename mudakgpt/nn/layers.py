@@ -19,8 +19,11 @@ class Linear(Module):
         return x @ self.weight + self.bias
 
     def backward(self, grad_output: np.ndarray) -> np.ndarray:
-        self.grad_weight[:] = self.x.T @ grad_output
-        self.grad_bias[:] = np.sum(grad_output, axis=0)
+        # Every token shares the same projection, across both time and batch.
+        inputs = self.x.reshape(-1, self.x.shape[-1])
+        gradients = grad_output.reshape(-1, grad_output.shape[-1])
+        self.grad_weight[:] = inputs.T @ gradients
+        self.grad_bias[:] = gradients.sum(axis=0)
 
         return grad_output @ self.weight.T
 
@@ -47,8 +50,9 @@ class LayerNorm(Module):
         return self.gamma * self.x_norm + self.beta
 
     def backward(self, grad_output: np.ndarray) -> np.ndarray:
-        self.grad_gamma[:] = np.sum(grad_output * self.x_norm, axis=0)
-        self.grad_beta[:] = np.sum(grad_output, axis=0)
+        axes = tuple(range(grad_output.ndim - 1))
+        self.grad_gamma[:] = np.sum(grad_output * self.x_norm, axis=axes)
+        self.grad_beta[:] = np.sum(grad_output, axis=axes)
 
         grad_input = grad_output * self.gamma
 

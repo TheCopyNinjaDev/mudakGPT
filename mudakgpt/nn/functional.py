@@ -12,7 +12,7 @@ def softmax_backward(probabilities: np.ndarray, grad_output: np.ndarray) -> np.n
 
 
 def causal_mask(x: np.ndarray) -> np.ndarray:
-    mask = np.triu(np.ones(x.shape, dtype=bool), k=1)
+    mask = np.triu(np.ones(x.shape[-2:], dtype=bool), k=1)
     return np.where(mask, -np.inf, x)
 
 

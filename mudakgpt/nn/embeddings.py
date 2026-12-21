@@ -33,4 +33,6 @@ class PositionalEmbedding(Module):
 
     def backward(self, grad_output: np.ndarray) -> None:
         self.grad_weight.fill(0)
+        if grad_output.ndim == 3:
+            grad_output = grad_output.sum(axis=0)
         self.grad_weight[:len(grad_output)] = grad_output

@@ -18,7 +18,7 @@ class SelfAttention(Module):
         self.K = self.key.forward(x)
         self.V = self.value.forward(x)
 
-        scores = self.Q @ self.K.T / np.sqrt(self.head_dim)
+        scores = self.Q @ self.K.swapaxes(-1, -2) / np.sqrt(self.head_dim)
         scores = causal_mask(scores)
 
         self.probabilities = softmax(scores)
@@ -26,13 +26,13 @@ class SelfAttention(Module):
         return self.probabilities @ self.V
 
     def backward(self, grad_output: np.ndarray) -> np.ndarray:
-        grad_probabilities = (grad_output @ self.V.T)
-        grad_V = self.probabilities.T @ grad_output
+        grad_probabilities = (grad_output @ self.V.swapaxes(-1, -2))
+        grad_V = self.probabilities.swapaxes(-1, -2) @ grad_output
 
         grad_scores = softmax_backward(self.probabilities, grad_probabilities)
         grad_Q = grad_scores @ self.K / np.sqrt(self.head_dim)
 
-        grad_K = grad_scores.T @ self.Q / np.sqrt(self.head_dim)
+        grad_K = grad_scores.swapaxes(-1, -2) @ self.Q / np.sqrt(self.head_dim)
 
         return self.value.backward(grad_V) + self.query.backward(grad_Q) + self.key.backward(grad_K)
 
