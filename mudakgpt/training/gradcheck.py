@@ -1,15 +1,16 @@
 import numpy as np
 
-from ..nn import Module
 from .loss import cross_entropy, cross_entropy_backward
+from .trainer import Trainable
 
 
 def gradient_check(
-    model: Module,
+    model: Trainable,
     x: np.ndarray,
     y: np.ndarray,
     eps: float = 1e-5
 ):
+    model.zero_grad()
     logits = model.forward(x)
     model.backward(cross_entropy_backward(logits, y))
 

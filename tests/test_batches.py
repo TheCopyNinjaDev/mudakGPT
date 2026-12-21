@@ -20,12 +20,14 @@ class BatchTests(unittest.TestCase):
         y = x + 1
         outputs, gradients, losses = [], [], []
         for tokens, targets in zip(x, y):
+            self.model.zero_grad()
             logits = self.model.forward(tokens)
             outputs.append(logits)
             losses.append(cross_entropy(logits, targets))
             self.model.backward(cross_entropy_backward(logits, targets))
             gradients.append([g.copy() for _, g in self.model.parameters()])
 
+        self.model.zero_grad()
         logits = self.model.forward(x)
         np.testing.assert_allclose(logits, outputs, atol=1e-12)
         self.assertAlmostEqual(cross_entropy(logits, y), np.mean(losses))
