@@ -61,5 +61,9 @@ def train(
         if not token_count:
             raise ValueError("No training windows. Check corpus length and sequence length.")
         history.append(total_loss / token_count)
-        progress.set_postfix_str(f"Loss={history[-1]:.6f}", refresh=False)
+        metrics = f"Loss={history[-1]:.6f}"
+        lr = getattr(optimizer, "lr", None)
+        if lr is not None:
+            metrics += f", LR={lr:.2e}"
+        progress.set_postfix_str(metrics, refresh=False)
     return history
