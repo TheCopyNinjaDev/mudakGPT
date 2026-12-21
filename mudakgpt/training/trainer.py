@@ -5,10 +5,12 @@ import numpy as np
 from tqdm import tqdm
 
 from ..data.batches import iter_batches
+from .clipping import clip_grad_norm
 from .loss import cross_entropy, cross_entropy_backward
 
 
 class Trainable(Protocol):
+    def parameters(self) -> list[tuple[np.ndarray, np.ndarray]]: ...
     def forward(self, tokens: np.ndarray, /) -> np.ndarray: ...
     def backward(self, gradient: np.ndarray, /) -> None: ...
 
@@ -17,10 +19,19 @@ class Optimizer(Protocol):
     def step(self) -> None: ...
 
 
-def train_step(model: Trainable, x: np.ndarray, y: np.ndarray, optimizer: Optimizer) -> float:
+def train_step(
+    model: Trainable,
+    x: np.ndarray,
+    y: np.ndarray,
+    optimizer: Optimizer,
+    *,
+    max_grad_norm: float | None = None,
+) -> float:
     logits = model.forward(x)
     loss = cross_entropy(logits, y)
     model.backward(cross_entropy_backward(logits, y))
+    if max_grad_norm is not None:
+        clip_grad_norm(model.parameters(), max_grad_norm)
     optimizer.step()
     return loss
 
@@ -33,6 +44,7 @@ def train(
     *,
     batch_size: int = 1,
     shuffle: bool = False,
+    max_grad_norm: float | None = None,
 ) -> list[float]:
     history = []
     progress = tqdm(range(epochs), desc="Epoch", ncols=76)
@@ -43,7 +55,8 @@ def train(
         total_loss = 0.0
         token_count = 0
         for x, y in batches:
-            total_loss += train_step(model, x, y, optimizer) * y.size
+            loss = train_step(model, x, y, optimizer, max_grad_norm=max_grad_norm)
+            total_loss += loss * y.size
             token_count += y.size
         if not token_count:
             raise ValueError("No training windows. Check corpus length and sequence length.")
