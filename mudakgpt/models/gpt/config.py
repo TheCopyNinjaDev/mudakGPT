@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 FFNType = Literal["gelu", "swiglu"]
@@ -13,19 +13,19 @@ class ModelConfig:
     num_heads: int
     hidden_dim: int
     num_layers: int
+    num_kv_heads: int | None = field(default=None, kw_only=True)
     norm_type: NormType = "layernorm"
     use_rope: bool = True
     ffn_type: FFNType = "gelu"
-    num_kv_heads: int | None = None
 
 
 def mudak_v1_config(
     vocab_size: int,
     *,
     norm_type: NormType = "layernorm",
+    num_kv_heads: int | None = None,
     use_rope: bool = True,
     ffn_type: FFNType = "gelu",
-    num_kv_heads: int | None = None,
 ) -> ModelConfig:
     return ModelConfig(
         vocab_size=vocab_size,
