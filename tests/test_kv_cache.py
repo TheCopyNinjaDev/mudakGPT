@@ -45,6 +45,21 @@ class KVCacheTests(unittest.TestCase):
                     np.random.seed(42)
                     np.testing.assert_array_equal(generate(model, tokens, 12, -1), expected)
 
+    def test_full_and_oversized_prompts_skip_cache(self):
+        model = self.model(window=128)
+        for size in (128, 129):
+            with (
+                self.subTest(size=size),
+                patch("mudakgpt.inference.generation.KVCache", wraps=KVCache) as cache,
+                patch.object(model, "forward", wraps=model.forward) as forward,
+            ):
+                tokens = np.arange(size) % model.config.vocab_size
+                result = generate(model, tokens, 2, -1)
+                cache.assert_not_called()
+                self.assertEqual(forward.call_count, 2)
+                for step, call in enumerate(forward.call_args_list):
+                    np.testing.assert_array_equal(call.args[0], result[:size + step][-128:])
+
     def test_eos_is_not_appended(self):
         model = self.model()
         tokens = np.array([3, 4])

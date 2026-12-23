@@ -13,7 +13,7 @@ def generate(
     *,
     use_cache: bool = True,
 ) -> np.ndarray:
-    cache = KVCache(model) if use_cache else None
+    cache = KVCache(model) if use_cache and len(tokens) < model.config.max_seq_len else None
     for _ in range(max_new_tokens):
         context = tokens[-model.config.max_seq_len:]
 
