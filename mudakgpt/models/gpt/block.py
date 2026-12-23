@@ -1,6 +1,7 @@
 import numpy as np
 
-from ...nn import FeedForward, LayerNorm, Module, MultiHeadAttention, RMSNorm, RotaryEmbedding
+from ...nn import FeedForward, LayerNorm, Module, MultiHeadAttention, RMSNorm, RotaryEmbedding, SwiGLU
+from .config import FFNType
 
 
 class TransformerBlock(Module):
@@ -11,11 +12,18 @@ class TransformerBlock(Module):
         hidden_dim: int,
         norm_layer: type[LayerNorm] | type[RMSNorm] = LayerNorm,
         rope: RotaryEmbedding | None = None,
+        ffn_type: FFNType = "gelu",
     ):
         self.layer_norm1 = norm_layer(embedding_dim)
         self.attention = MultiHeadAttention(embedding_dim, num_heads, rope)
         self.layer_norm2 = norm_layer(embedding_dim)
-        self.mlp = FeedForward(embedding_dim, hidden_dim)
+        self.mlp: FeedForward | SwiGLU
+        if ffn_type == "swiglu":
+            self.mlp = SwiGLU(embedding_dim, hidden_dim)
+        elif ffn_type == "gelu":
+            self.mlp = FeedForward(embedding_dim, hidden_dim)
+        else:
+            raise ValueError(f"Unknown FFN type: {ffn_type}")
 
     def forward(self, x: np.ndarray, offset: int = 0) -> np.ndarray:
         x1 = x + self.attention.forward(self.layer_norm1.forward(x), offset)

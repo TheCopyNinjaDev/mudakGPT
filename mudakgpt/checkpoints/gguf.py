@@ -5,6 +5,7 @@ from pathlib import Path
 import gguf
 import numpy as np
 
+from ..nn import FeedForward
 from .weights import load_model
 
 
@@ -48,6 +49,8 @@ def export(folder: Path) -> None:
     tokenizer = json.loads((folder / "tokenizer.json").read_text(encoding="utf-8"))
     model = load_model(folder / "mudakV1.npz", len(tokenizer["vocab"]))
     config = model.config
+    if config.ffn_type != "gelu":
+        raise ValueError("The GPT-2 GGUF exporter requires GELU. Use the SwiGLU NPZ with main.py.")
     if config.norm_type != "layernorm":
         raise ValueError("The GPT-2 GGUF exporter requires LayerNorm. Use the RMSNorm NPZ with main.py.")
     backbone = model.backbone
@@ -86,6 +89,7 @@ def export(folder: Path) -> None:
         put(prefix + "attn_qkv.bias", np.concatenate([p.bias for p in projections]))
         layer(prefix + "attn_output", block.attention.output_linear)
         layer(prefix + "ffn_norm", block.layer_norm2)
+        assert isinstance(block.mlp, FeedForward)
         layer(prefix + "ffn_up", block.mlp.expanding_layer)
         layer(prefix + "ffn_down", block.mlp.compression_layer)
     layer("output_norm", backbone.final_norm)

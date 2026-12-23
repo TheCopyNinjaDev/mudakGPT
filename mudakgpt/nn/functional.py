@@ -27,3 +27,18 @@ def gelu_backward(x: np.ndarray, grad_output: np.ndarray) -> np.ndarray:
     derivative = (1 + t) / 2 + x/2 * (1-t**2)*np.sqrt(2/np.pi)*(1 + 3 * 0.044715 * x**2)
 
     return grad_output * derivative
+
+
+def _sigmoid(x: np.ndarray) -> np.ndarray:
+    # Keep the exponent non-positive on both sides of zero.
+    z = np.exp(-np.abs(x))
+    return np.where(x >= 0, 1.0, z) / (1.0 + z)
+
+
+def silu(x: np.ndarray) -> np.ndarray:
+    return x * _sigmoid(x)
+
+
+def silu_backward(x: np.ndarray, grad_output: np.ndarray) -> np.ndarray:
+    s = _sigmoid(x)
+    return grad_output * (s + x * s * (1 - s))

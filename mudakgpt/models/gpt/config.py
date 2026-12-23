@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from typing import Literal
 
+FFNType = Literal["gelu", "swiglu"]
 NormType = Literal["layernorm", "rmsnorm"]
 
 
@@ -14,17 +15,24 @@ class ModelConfig:
     num_layers: int
     norm_type: NormType = "layernorm"
     use_rope: bool = True
+    ffn_type: FFNType = "gelu"
 
 
 def mudak_v1_config(
-    vocab_size: int, *, norm_type: NormType = "layernorm", use_rope: bool = True
+    vocab_size: int,
+    *,
+    norm_type: NormType = "layernorm",
+    use_rope: bool = True,
+    ffn_type: FFNType = "gelu",
 ) -> ModelConfig:
     return ModelConfig(
         vocab_size=vocab_size,
         embedding_dim=32,
         max_seq_len=64,
         num_heads=4,
-        hidden_dim=128,
+        # Match the two GELU projections with three narrower SwiGLU projections.
+        hidden_dim=85 if ffn_type == "swiglu" else 128,
+        ffn_type=ffn_type,
         num_layers=2,
         norm_type=norm_type,
         use_rope=use_rope,
