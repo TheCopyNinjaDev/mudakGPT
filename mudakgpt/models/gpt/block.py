@@ -1,6 +1,7 @@
 import numpy as np
 
 from ...nn import FeedForward, LayerNorm, Module, MultiHeadAttention, RMSNorm, RotaryEmbedding, SwiGLU
+from ...nn import GroupedQueryAttention
 from .config import FFNType
 
 
@@ -13,9 +14,14 @@ class TransformerBlock(Module):
         norm_layer: type[LayerNorm] | type[RMSNorm] = LayerNorm,
         rope: RotaryEmbedding | None = None,
         ffn_type: FFNType = "gelu",
+        num_kv_heads: int | None = None,
     ):
         self.layer_norm1 = norm_layer(embedding_dim)
-        self.attention = MultiHeadAttention(embedding_dim, num_heads, rope)
+        self.attention: MultiHeadAttention | GroupedQueryAttention
+        if num_kv_heads is None or num_kv_heads == num_heads:
+            self.attention = MultiHeadAttention(embedding_dim, num_heads, rope)
+        else:
+            self.attention = GroupedQueryAttention(embedding_dim, num_heads, num_kv_heads, rope)
         self.layer_norm2 = norm_layer(embedding_dim)
         self.mlp: FeedForward | SwiGLU
         if ffn_type == "swiglu":
