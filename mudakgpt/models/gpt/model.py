@@ -51,13 +51,30 @@ class GPTBackbone(Module):
             self.position_embedding.backward(gradient)
 
 
+class TiedLMHead(Linear):
+    """Reuse Linear math with transposed views owned by the token embedding."""
+
+    def __init__(self, embedding: Embedding):
+        self.weight = embedding.weight.T
+        self.grad_weight = embedding.grad_weight.T
+        self.bias = np.zeros(embedding.weight.shape[0])
+        self.grad_bias = np.zeros_like(self.bias)
+
+    def local_parameters(self):
+        # The embedding already registers the shared weight and gradient.
+        yield "bias", self.bias, self.grad_bias
+
+
 class Mudak(Module):
     """GPT decoder with a next-token prediction head."""
 
     def __init__(self, config: ModelConfig):
         self.config = config
         self.backbone = GPTBackbone(config)
-        self.lm_head = Linear(config.embedding_dim, config.vocab_size)
+        if config.tie_weights:
+            self.lm_head = TiedLMHead(self.backbone.token_embedding)
+        else:
+            self.lm_head = Linear(config.embedding_dim, config.vocab_size)
 
     def forward(self, token_ids: np.ndarray, offset: int = 0) -> np.ndarray:
         return self.lm_head.forward(self.backbone.forward(token_ids, offset))
