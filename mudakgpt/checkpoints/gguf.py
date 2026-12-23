@@ -49,6 +49,8 @@ def export(folder: Path) -> None:
     tokenizer = json.loads((folder / "tokenizer.json").read_text(encoding="utf-8"))
     model = load_model(folder / "mudakV1.npz", len(tokenizer["vocab"]))
     config = model.config
+    if config.num_kv_heads not in (None, config.num_heads):
+        raise ValueError("The GPT-2 GGUF exporter requires MHA. Use the GQA NPZ with main.py.")
     if config.ffn_type != "gelu":
         raise ValueError("The GPT-2 GGUF exporter requires GELU. Use the SwiGLU NPZ with main.py.")
     if config.norm_type != "layernorm":

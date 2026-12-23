@@ -16,6 +16,7 @@ class ModelConfig:
     norm_type: NormType = "layernorm"
     use_rope: bool = True
     ffn_type: FFNType = "gelu"
+    num_kv_heads: int | None = None
 
 
 def mudak_v1_config(
@@ -24,12 +25,14 @@ def mudak_v1_config(
     norm_type: NormType = "layernorm",
     use_rope: bool = True,
     ffn_type: FFNType = "gelu",
+    num_kv_heads: int | None = None,
 ) -> ModelConfig:
     return ModelConfig(
         vocab_size=vocab_size,
         embedding_dim=32,
         max_seq_len=64,
         num_heads=4,
+        num_kv_heads=num_kv_heads,
         # Match the two GELU projections with three narrower SwiGLU projections.
         hidden_dim=85 if ffn_type == "swiglu" else 128,
         ffn_type=ffn_type,
