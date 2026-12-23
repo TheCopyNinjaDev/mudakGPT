@@ -16,6 +16,7 @@ class ModelConfig:
     norm_type: NormType = "layernorm"
     use_rope: bool = True
     ffn_type: FFNType = "gelu"
+    tie_weights: bool = False
 
 
 def mudak_v1_config(
@@ -24,6 +25,7 @@ def mudak_v1_config(
     norm_type: NormType = "layernorm",
     use_rope: bool = True,
     ffn_type: FFNType = "gelu",
+    tie_weights: bool = False,
 ) -> ModelConfig:
     return ModelConfig(
         vocab_size=vocab_size,
@@ -36,4 +38,5 @@ def mudak_v1_config(
         num_layers=2,
         norm_type=norm_type,
         use_rope=use_rope,
+        tie_weights=tie_weights,
     )
