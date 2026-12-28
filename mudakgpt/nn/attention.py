@@ -58,6 +58,11 @@ class MultiHeadAttention(Module):
 
         self.output_linear = Linear(embedding_dim, embedding_dim)
 
+    def kv_groups(self):
+        """Yield query heads and their shared key/value projections in output order."""
+        for head in self.heads:
+            yield [head], head
+
     def forward(self, x: np.ndarray, offset: int = 0) -> np.ndarray:
         head_results = [head.forward(x, offset) for head in self.heads]
         result = np.concatenate(head_results, axis=-1)
