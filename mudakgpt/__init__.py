@@ -1,1 +1,1 @@
-"""NumPy implementation of mudakGPT."""
+"""mudakGPT with NumPy and PyTorch implementations."""

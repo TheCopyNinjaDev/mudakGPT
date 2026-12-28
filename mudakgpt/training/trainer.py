@@ -1,4 +1,5 @@
 from collections.abc import Iterable
+from functools import partial
 from itertools import chain, islice
 from typing import Protocol
 
@@ -7,6 +8,8 @@ from tqdm import tqdm
 
 from ..data.batches import iter_batches
 from ..data.dataset import Dataset
+from ..models.gpt.torch_model import TorchMudak
+from . import torch_training
 from .clipping import clip_grad_norm
 from .loss import cross_entropy, cross_entropy_backward
 
@@ -25,8 +28,11 @@ class Optimizer(Protocol):
     def step(self) -> None: ...
 
 
-def evaluate(model: Predictor, dataset: Dataset, batch_size: int) -> float:
+def evaluate(model: Predictor | TorchMudak, dataset: Dataset, batch_size: int) -> float:
     """Mean cross-entropy over every target position in the validation windows."""
+    if isinstance(model, TorchMudak):
+        batches = torch_training.TorchBatches(dataset, model.device, batch_size)
+        return torch_training.evaluate_batches(model, batches)
     total_loss = 0.0
     token_count = 0
     for x, y in iter_batches(dataset, batch_size, shuffle=False):
@@ -38,13 +44,16 @@ def evaluate(model: Predictor, dataset: Dataset, batch_size: int) -> float:
 
 
 def train_step(
-    model: Trainable,
+    model: Trainable | TorchMudak,
     x: np.ndarray,
     y: np.ndarray,
     optimizer: Optimizer,
     *,
     max_grad_norm: float | None = None,
 ) -> float:
+    if isinstance(model, TorchMudak):
+        batch = torch_training.as_batch(x, y, model.device)
+        return torch_training.train_epoch(model, [batch], optimizer, 1, max_grad_norm)
     model.zero_grad()
     loss = _backward(model, x, y, accumulate=False)
     _update(model, optimizer, max_grad_norm)
@@ -70,8 +79,36 @@ def _update(
     optimizer.step()
 
 
+def _numpy_epoch(
+    model: Trainable, dataset: Iterable[tuple[np.ndarray, np.ndarray]], optimizer: Optimizer, batch_size: int,
+    accumulation_steps: int, shuffle: bool, max_grad_norm: float | None,
+) -> float:
+    batches = dataset if batch_size == 1 and not shuffle else iter_batches(
+        dataset, batch_size, shuffle=shuffle
+    )
+    total_loss = 0.0
+    token_count = 0
+    remaining = iter(batches)
+    for first in remaining:
+        model.zero_grad()
+        group_tokens = 0
+        # Consume the group lazily, including a shorter final group.
+        for x, y in chain((first,), islice(remaining, accumulation_steps - 1)):
+            loss = _backward(model, x, y, accumulate=accumulation_steps > 1)
+            total_loss += loss * y.size
+            group_tokens += y.size
+        if accumulation_steps > 1:
+            for _, gradient in model.parameters():
+                gradient /= group_tokens
+        _update(model, optimizer, max_grad_norm)
+        token_count += group_tokens
+    if not token_count:
+        raise ValueError("No training windows. Check corpus length and sequence length.")
+    return total_loss / token_count
+
+
 def train(
-    model: Trainable,
+    model: Trainable | TorchMudak,
     dataset: Iterable[tuple[np.ndarray, np.ndarray]],
     optimizer: Optimizer,
     epochs: int,
@@ -89,34 +126,28 @@ def train(
         raise ValueError("No validation windows. Check corpus length and sequence length.")
     if val_history is not None and val_dataset is None:
         raise ValueError("val_history requires val_dataset")
-    history = []
-    progress = tqdm(range(epochs), desc="Epoch", ncols=96 if val_dataset is not None else 76)
-    for _ in progress:
-        batches = dataset if batch_size == 1 and not shuffle else iter_batches(
-            dataset, batch_size, shuffle=shuffle
+    validate = None
+    if isinstance(model, TorchMudak):
+        train_batches = torch_training.TorchBatches(dataset, model.device, batch_size, shuffle)
+        run_epoch = partial(
+            torch_training.train_epoch, model, train_batches, optimizer, accumulation_steps, max_grad_norm
         )
-        total_loss = 0.0
-        token_count = 0
-        remaining = iter(batches)
-        for first in remaining:
-            model.zero_grad()
-            group_tokens = 0
-            # Consume the group lazily, including a shorter final group.
-            for x, y in chain((first,), islice(remaining, accumulation_steps - 1)):
-                loss = _backward(model, x, y, accumulate=accumulation_steps > 1)
-                total_loss += loss * y.size
-                group_tokens += y.size
-            if accumulation_steps > 1:
-                for _, gradient in model.parameters():
-                    gradient /= group_tokens
-            _update(model, optimizer, max_grad_norm)
-            token_count += group_tokens
-        if not token_count:
-            raise ValueError("No training windows. Check corpus length and sequence length.")
-        history.append(total_loss / token_count)
-        metrics = f"Loss={history[-1]:.6f}"
         if val_dataset is not None:
-            val_loss = evaluate(model, val_dataset, batch_size)
+            val_batches = torch_training.TorchBatches(val_dataset, model.device, batch_size)
+            validate = partial(torch_training.evaluate_batches, model, val_batches)
+    else:
+        run_epoch = partial(
+            _numpy_epoch, model, dataset, optimizer, batch_size, accumulation_steps, shuffle, max_grad_norm
+        )
+        if val_dataset is not None:
+            validate = partial(evaluate, model, val_dataset, batch_size)
+    history = []
+    progress = tqdm(range(epochs), desc="Epoch", ncols=108 if val_dataset is not None else 76)
+    for _ in progress:
+        history.append(run_epoch())
+        metrics = f"Loss={history[-1]:.6f}"
+        if validate is not None:
+            val_loss = validate()
             if val_history is not None:
                 val_history.append(val_loss)
             metrics = f"Train={history[-1]:.4f}, Val={val_loss:.4f}, PPL={np.exp(val_loss):.2f}"
