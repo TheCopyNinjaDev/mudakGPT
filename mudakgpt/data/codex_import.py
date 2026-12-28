@@ -1,4 +1,4 @@
-"""Build local SFT and preference datasets from explicitly selected JSONL files."""
+"""Import Codex feedback for reviewer SFT, prepared chats and labeled preferences."""
 
 import argparse
 from collections import defaultdict
@@ -154,7 +154,7 @@ def _text(payload, kind):
     return "\n".join(part["text"] for part in content).strip()
 
 
-def _rollout(records):
+def _rollout_events(records):
     # Choose one stream for the entire rollout. A partial response stream is
     # kept conservative instead of borrowing turns from a different stream.
     use_response = any(
@@ -162,47 +162,79 @@ def _rollout(records):
         and payload.get("role") in ("user", "assistant")
         for record, payload in records
     )
-    pending = None
-    legacy_answer = None
-    pending_turn = None
     for record, payload in records:
         kind = record.get("type")
         subtype = payload.get("type")
         turn = payload.get("turn_id") or record.get("turn_id")
-        if pending_turn and turn and turn != pending_turn:
-            pending = legacy_answer = None
-        if not record or kind in ("turn_context", "session_meta", "compacted"):
-            pending = legacy_answer = None
+        if not record or kind in ("session_meta", "compacted"):
+            yield "reset", None, turn
+        elif kind == "turn_context":
+            yield "context", None, turn
         elif kind == "event_msg" and subtype in _BOUNDARIES:
-            if not use_response and subtype in ("task_complete", "task_completed"):
-                confirmed = payload.get("last_agent_message")
-                if pending and legacy_answer and _nonempty(confirmed) and confirmed.strip() == legacy_answer.strip():
-                    yield pending, legacy_answer
-            pending = legacy_answer = None
+            if subtype in ("task_complete", "task_completed"):
+                yield "complete", _nonempty(payload.get("last_agent_message")), turn
+            elif subtype in ("task_start", "task_started"):
+                yield "start", None, turn
+            else:
+                yield "reset", None, turn
         elif kind == "response_item" and use_response and subtype == "message":
             role = payload.get("role")
             if role == "user":
-                pending = _nonempty(_text(payload, "input_text"))
-                pending_turn = turn
+                yield "user", _nonempty(_text(payload, "input_text")), turn
             elif role == "assistant" and payload.get("phase") == "final_answer":
-                answer = _nonempty(_text(payload, "output_text"))
-                if pending and answer:
-                    yield pending, answer
-                pending = None
+                yield "final", _nonempty(_text(payload, "output_text")), turn
         elif kind == "event_msg" and not use_response:
             if subtype == "user_message":
-                pending = _nonempty(payload.get("message"))
-                pending_turn = turn
-                legacy_answer = None
+                attached = payload.get("images") or payload.get("local_images")
+                text = None if attached else payload.get("message")
+                yield "user", _nonempty(text), turn
             elif subtype == "agent_message":
-                answer = _nonempty(payload.get("message"))
                 phase = payload.get("phase")
                 if phase == "final_answer":
-                    if pending and answer:
-                        yield pending, answer
-                    pending = legacy_answer = None
+                    yield "final", _nonempty(payload.get("message")), turn
                 elif phase is None:
-                    legacy_answer = answer
+                    yield "legacy", _nonempty(payload.get("message")), turn
+
+
+def _rollout(records):
+    """Match task → Codex final → next human message within one session."""
+    task = legacy = turn_id = None
+    review = None
+    awaiting_user = False
+    for kind, text, turn in _rollout_events(records):
+        mismatch = turn and turn_id and turn != turn_id
+        if kind in ("start", "context"):
+            # A final can cross one normal turn boundary, never an empty turn.
+            if awaiting_user and (kind == "start" or mismatch):
+                review = None
+            task = legacy = None
+            turn_id = turn or (turn_id if awaiting_user else None)
+            awaiting_user = True
+            continue
+        if kind == "reset" or (kind != "user" and mismatch):
+            task = legacy = turn_id = review = None
+            awaiting_user = False
+            continue
+        if kind == "user":
+            if review and text and not (awaiting_user and mismatch):
+                yield (*review, text)
+            # Feedback can itself be the task leading to the next Codex reply.
+            task = text
+            turn_id = turn or (turn_id if awaiting_user else None)
+            review = legacy = None
+            awaiting_user = False
+        elif kind == "legacy":
+            legacy = text
+        elif kind == "final":
+            review = (task, text) if task and text else None
+            task = legacy = None
+        elif kind == "complete":
+            if awaiting_user:
+                review = None
+            elif task and legacy and text and text.strip() == legacy.strip():
+                review = task, legacy
+            task = legacy = turn_id = None
+            awaiting_user = False
 
 
 def _nonempty(value):
@@ -213,6 +245,11 @@ def _nonempty(value):
 
 def _session(value, fallback):
     return ("session", value) if _nonempty(value) else fallback
+
+
+def _codex_answer(content):
+    tail = _MEMORY_TAIL.search(content)
+    return content[:tail.start()].rstrip() if tail else content
 
 
 def _append_chat(messages, session, chats, stats):
@@ -229,12 +266,10 @@ def _append_chat(messages, session, chats, stats):
             return
         content = message["content"]
         if role == "assistant":
-            tail = _MEMORY_TAIL.search(content)
-            if tail:
-                content = content[:tail.start()].rstrip()
-                if not content:
-                    stats.service += 1
-                    return
+            content = _codex_answer(content)
+            if not content:
+                stats.service += 1
+                return
         clean.append({"role": role, "content": content})
     if _texts_allowed((message["content"] for message in clean), stats):
         chats.append((session, clean))
@@ -272,9 +307,16 @@ def _read_file(path, index, chats, preferences, stats):
 
 
 def _append_rollout(records, session, chats, stats):
-    for prompt, answer in _rollout(records):
-        _append_chat([{"role": "user", "content": prompt},
-                      {"role": "assistant", "content": answer}], session, chats, stats)
+    for task, answer, feedback in _rollout(records):
+        answer = _codex_answer(answer)
+        if not answer:
+            stats.service += 1
+            continue
+        if _texts_allowed((task, answer, feedback), stats):
+            chats.append((session, [
+                {"role": "user", "content": f"Задача:\n{task}\n\nОтвет Codex:\n{answer}"},
+                {"role": "assistant", "content": feedback},
+            ]))
 
 
 def _split(chats, val_fraction, stats):

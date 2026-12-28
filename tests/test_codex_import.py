@@ -31,6 +31,10 @@ def cleaned(*texts, **metadata):
     ], **metadata}
 
 
+def review(task, answer, feedback):
+    return cleaned(f"Задача:\n{task}\n\nОтвет Codex:\n{answer}", feedback)
+
+
 def question(text, **extra):
     return response("user", text, **extra)
 
@@ -66,7 +70,7 @@ class CodexImportTest(unittest.TestCase):
             "chat.jsonl",
             record("session_meta", "meta", id="учебная-сессия"),
             event("task_started"),
-            question("Что такое градиент?"),
+            question("Что такое градиент?", turn_id="первый"),
             event("user_message", message="Чужой вариант запроса"),
             response("assistant", "Сейчас посмотрю", "commentary"),
             record("response_item", "reasoning", text="Размышление"),
@@ -75,19 +79,21 @@ class CodexImportTest(unittest.TestCase):
             response("developer", "Служебное указание"),
             response("system", "Системное указание"),
             response("assistant", "Ответ без фазы"),
-            final("Вектор частных производных."),
+            final("Вектор частных производных.", turn_id="первый"),
             event("agent_message", phase="final_answer", message="Дублирующий ответ"),
-            event("task_complete"),
+            event("task_complete", turn_id="первый"),
+            event("task_started", turn_id="новый"),
             {"type": "turn_context", "payload": {"turn_id": "новый"}},
-            question("А что такое шаг обучения?"),
+            question("Объясни проще", turn_id="новый"),
             final("Множитель при обновлении параметров."),
-            final("Этот ответ пришёл без вопроса."),
+            question("Добавь пример"),
+            final("Последний ответ без реакции"),
         )
         stats = import_codex(path, self.output)
         self.assertEqual((stats.train, stats.val, stats.preferences), (2, 0, 0))
         self.assertEqual(self.read(), [
-            cleaned("Что такое градиент?", "Вектор частных производных."),
-            cleaned("А что такое шаг обучения?", "Множитель при обновлении параметров."),
+            review("Что такое градиент?", "Вектор частных производных.", "Объясни проще"),
+            review("Объясни проще", "Множитель при обновлении параметров.", "Добавь пример"),
         ])
 
     def test_aborted_and_unrelated_turns_do_not_pair(self):
@@ -104,7 +110,7 @@ class CodexImportTest(unittest.TestCase):
             question("Первый запрос"),
             question("Новый запрос"),
             final("Ответ новому запросу"),
-            question("Старый запрос перед служебным сообщением"),
+            question("Исправь ответ"),
             question("<environment_context>среда</environment_context>"),
             final("Ответ после служебного запроса"),
             question("Запрос перед повреждённой строкой"),
@@ -114,7 +120,7 @@ class CodexImportTest(unittest.TestCase):
             stream.write(json.dumps(final("Непривязанный ответ")) + "\n")
         stats = import_codex(self.input, self.output)
         self.assertEqual((stats.invalid, stats.service), (1, 1))
-        self.assertEqual(self.read(), [cleaned("Новый запрос", "Ответ новому запросу")])
+        self.assertEqual(self.read(), [review("Новый запрос", "Ответ новому запросу", "Исправь ответ")])
 
     def test_event_stream_requires_final_phase_or_completion_confirmation(self):
         self.write(
@@ -135,9 +141,57 @@ class CodexImportTest(unittest.TestCase):
         )
         import_codex(self.input, self.output)
         self.assertEqual(self.read(), [
-            cleaned("Реши первый пример", "Первое решение"),
-            cleaned("Реши второй пример", "Второе решение"),
+            review("Реши первый пример", "Первое решение", "Реши второй пример"),
+            review("Реши второй пример", "Второе решение", "Незавершённый запрос"),
         ])
+
+    def test_no_feedback_across_gaps_or_between_files(self):
+        gaps = [
+            event("turn_aborted"), event("turn_failed"), event("turn_cancelled"),
+            record("session_meta", "meta", id="other"), record("compacted", "summary"),
+            event("task_started"), final("Ответ без запроса"), {},
+            question("<hook_prompt>событие</hook_prompt>"),
+            question("token = synthetic-placeholder"),
+            response("user", "Текст с картинкой"),
+        ]
+        gaps[-1]["payload"]["content"].append({"type": "input_image"})
+        for i, gap in enumerate(gaps):
+            self.write(f"{i}.jsonl", question("Задача"), final("Готово"), gap,
+                       event("task_started"), question("Другая задача"))
+        self.write("end.jsonl", question("Первый вопрос"), final("Нет реакции"))
+        self.write("next.jsonl", question("Новая задача"))
+        import_codex(self.input, self.output)
+        self.assertEqual(self.read() + self.read("val"), [])
+
+    def test_rejects_any_unsafe_part_and_does_not_strip_feedback(self):
+        unsafe = ["<analysis>скрыто</analysis>", "test@example.invalid"]
+        for i, text in enumerate(unsafe):
+            for j in range(3):
+                triple = ["Задача", "Результат", "Поправь"]
+                triple[j] = text
+                self.write(f"{i}-{j}.jsonl", question(triple[0]), final(triple[1]),
+                           question(triple[2]))
+        self.write("tail.jsonl", question("Запрос"), final("Готово"), question(
+            "Отзыв\n<oai-mem-citation>\n<citation_entries>\n</citation_entries>\n"
+            "<rollout_ids>\n</rollout_ids>\n</oai-mem-citation>"))
+        stats = import_codex(self.input, self.output)
+        self.assertEqual((stats.train, stats.val, stats.sensitive, stats.service), (0, 0, 3, 4))
+
+    def test_explicit_turn_ids_survive_untagged_messages(self):
+        self.write("mismatch.jsonl", event("task_started", turn_id="first"),
+                   {"type": "turn_context", "payload": {}},
+                   question("Запрос"), final("Не тот ответ", turn_id="second"),
+                   question("Следующий запрос"))
+        self.write("missing.jsonl", question("Задача"), final("Готово"),
+                   event("task_started", turn_id="missing"),
+                   question("Новая задача", turn_id="third"))
+        self.write("orphan.jsonl", question("Задача"), final("Ответ без реакции"))
+        self.write("legacy.jsonl", event("user_message", message="Запрос"),
+                   event("agent_message", phase="final_answer", message="Ответ"),
+                   event("user_message", message="Смотри", images=["image"]),
+                   event("user_message", message="Следующий запрос"))
+        import_codex(self.input, self.output)
+        self.assertEqual(self.read() + self.read("val"), [])
 
     def test_recursive_split_binds_sessions_and_duplicate_pairs(self):
         self.write("01.jsonl",
@@ -162,7 +216,7 @@ class CodexImportTest(unittest.TestCase):
     def test_rollout_session_id_groups_files(self):
         for index in range(2):
             self.write(f"part-{index}.jsonl", record("session_meta", "meta", id="единая"),
-                       question(f"Вопрос {index}"), final(f"Ответ {index}"))
+                       question(f"Вопрос {index}"), final(f"Ответ {index}"), question("Доработай"))
         stats = import_codex(self.input, self.output)
         self.assertEqual((stats.train, stats.val), (2, 0))
 
@@ -196,15 +250,15 @@ class CodexImportTest(unittest.TestCase):
             "</rollout_ids>\n</oai-mem-citation>"
         )
         self.write("01-rollout.jsonl", question("Первый вопрос"),
-                   final("Первый ответ.\n\n" + tail))
+                   final("Первый ответ.\n\n" + tail), question("Уточни"))
         self.write("02-clean.jsonl",
-                   cleaned("Первый вопрос", "Первый ответ."),
+                   review("Первый вопрос", "Первый ответ.", "Уточни"),
                    cleaned("Второй вопрос", "Второй ответ.\n" + tail.replace("\n", "\r\n"),
                            "Уточнение", "Уточняющий ответ."))
         stats = import_codex(self.input, self.output, val_fraction=0)
         self.assertEqual((stats.train, stats.duplicates, stats.sensitive), (2, 1, 0))
         self.assertEqual(self.read(), [
-            cleaned("Первый вопрос", "Первый ответ."),
+            review("Первый вопрос", "Первый ответ.", "Уточни"),
             cleaned("Второй вопрос", "Второй ответ.", "Уточнение", "Уточняющий ответ."),
         ])
 
@@ -226,7 +280,7 @@ class CodexImportTest(unittest.TestCase):
             "[Agent mail. Учебное сообщение]",
         ]
         for index, value in enumerate(suspicious):
-            self.write(f"raw-{index}.jsonl", question("Вопрос"), final(value))
+            self.write(f"raw-{index}.jsonl", question("Вопрос"), final(value), question("Уточни"))
         self.write("clean.jsonl", *(cleaned("Вопрос", value) for value in suspicious),
                    cleaned("Вопрос.\n" + tail, "Ответ."),
                    cleaned("Чистый вопрос", "Чистый ответ"))
