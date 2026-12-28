@@ -121,15 +121,19 @@ def _torch_run(model, reference, sequences, prompt_size, limit, beta, optimizer,
         if not ids or len(set(ids)) != len(ids) or not set(ids) <= {id(param) for param in params}:
             raise ValueError("Optimizer must own distinct policy parameters")
 
+    def window_score(network, device, window):
+        inputs, rows, targets = window
+        logits = network(torch.as_tensor(inputs, device=device))[rows]
+        if logits.dtype in (torch.float16, torch.bfloat16):
+            logits = logits.float()
+        ids = torch.as_tensor(targets, device=device).unsqueeze(-1)
+        return F.log_softmax(logits, dim=-1).gather(-1, ids).sum()
+
     def score(network, sequence, device):
-        total = 0.0
-        for inputs, rows, targets in _windows(sequence, prompt_size, limit):
-            logits = network(torch.as_tensor(inputs, device=device))[rows]
-            if logits.dtype in (torch.float16, torch.bfloat16):
-                logits = logits.float()
-            ids = torch.as_tensor(targets, device=device).unsqueeze(-1)
-            total = total + F.log_softmax(logits, dim=-1).gather(-1, ids).sum()
-        return total
+        return sum(
+            window_score(network, device, window)
+            for window in _windows(sequence, prompt_size, limit)
+        )
 
     policy_device = params[0].device
     reference_device = ref_params[0].device
@@ -138,16 +142,21 @@ def _torch_run(model, reference, sequences, prompt_size, limit, beta, optimizer,
             score(reference, sequence, reference_device).to(policy_device) for sequence in sequences
         )
 
-    with torch.set_grad_enabled(optimizer is not None):
         chosen, rejected = (score(model, sequence, policy_device) for sequence in sequences)
         margin = beta * ((chosen - ref_chosen) - (rejected - ref_rejected))
         loss = -F.logsigmoid(margin)
-    value = float(loss.detach().item())
+    value = float(loss.item())
     if not isfinite(value):
         raise FloatingPointError("Non-finite DPO loss")
     if optimizer is not None:
         model.zero_grad(set_to_none=True)
-        loss.backward()
+        # The pair-level derivative is constant across its windows. Replay
+        # each deterministic policy forward and free its graph on backward.
+        scale = -beta * F.logsigmoid(-margin).exp()
+        with torch.enable_grad():
+            for sequence, sign in zip(sequences, (1, -1), strict=True):
+                for window in _windows(sequence, prompt_size, limit):
+                    (sign * scale * window_score(model, policy_device, window)).backward()
         if max_grad_norm is not None:
             torch.nn.utils.clip_grad_norm_(params, max_grad_norm, error_if_nonfinite=True)
         optimizer.step()
