@@ -12,6 +12,8 @@ class Tokenizer:
         self.vocab = {i: bytes([i]) for i in range(256)}
         self.eos_token_id = 256
         self.vocab[self.eos_token_id] = b""
+        self.user_token_id: int | None = None
+        self.assistant_token_id: int | None = None
         self.merges: dict[tuple[int, int], int] = {}
 
         sequences = [list(line.encode("utf-8")) for line in text.splitlines()]
@@ -74,6 +76,10 @@ class Tokenizer:
             "eos_token_id": self.eos_token_id
         }
 
+        if self.user_token_id is not None:
+            data["user_token_id"] = self.user_token_id
+            data["assistant_token_id"] = self.assistant_token_id
+
         with open(path, "w", encoding="utf-8") as file:
             json.dump(data, file, indent=2)
 
@@ -95,6 +101,8 @@ class Tokenizer:
         }
 
         tokenizer.eos_token_id = data["eos_token_id"]
+        tokenizer.user_token_id = data.get("user_token_id")
+        tokenizer.assistant_token_id = data.get("assistant_token_id")
         tokenizer.vocab_size = len(tokenizer.vocab)
 
         return tokenizer
