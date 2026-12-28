@@ -188,6 +188,52 @@ class CodexImportTest(unittest.TestCase):
         self.assertEqual((stats.sensitive, stats.service), (len(samples), len(services)))
         self.assertEqual(self.read(), [cleaned("Чистый вопрос", "Чистый ответ")])
 
+    def test_strips_memory_tail_before_filter_and_deduplication(self):
+        tail = (
+            "<oai-mem-citation>\n<citation_entries>\n"
+            "example@example.invalid:1-2|note=[Учебная ссылка]\n"
+            "</citation_entries>\n<rollout_ids>\n"
+            "</rollout_ids>\n</oai-mem-citation>"
+        )
+        self.write("01-rollout.jsonl", question("Первый вопрос"),
+                   final("Первый ответ.\n\n" + tail))
+        self.write("02-clean.jsonl",
+                   cleaned("Первый вопрос", "Первый ответ."),
+                   cleaned("Второй вопрос", "Второй ответ.\n" + tail.replace("\n", "\r\n"),
+                           "Уточнение", "Уточняющий ответ."))
+        stats = import_codex(self.input, self.output, val_fraction=0)
+        self.assertEqual((stats.train, stats.duplicates, stats.sensitive), (2, 1, 0))
+        self.assertEqual(self.read(), [
+            cleaned("Первый вопрос", "Первый ответ."),
+            cleaned("Второй вопрос", "Второй ответ.", "Уточнение", "Уточняющий ответ."),
+        ])
+
+    def test_rejects_ambiguous_memory_markup_and_worker_messages(self):
+        tail = (
+            "<oai-mem-citation>\n<citation_entries>\n</citation_entries>\n"
+            "<rollout_ids>\n</rollout_ids>\n</oai-mem-citation>"
+        )
+        suspicious = [
+            tail,
+            "Ответ.\n" + tail.removesuffix("</oai-mem-citation>"),
+            "Ответ.\n" + tail + "\nПродолжение ответа.",
+            "Ответ.\n" + tail + "\n" + tail,
+            "Ответ. " + tail,
+            "Ответ.\n<citation_entries>\n",
+            "<skill>Служебное содержимое</skill>",
+            "<turn_aborted>",
+            "From: STRUCTWORKER_SYNTHETIC\nСообщение",
+            "[Agent mail. Учебное сообщение]",
+        ]
+        for index, value in enumerate(suspicious):
+            self.write(f"raw-{index}.jsonl", question("Вопрос"), final(value))
+        self.write("clean.jsonl", *(cleaned("Вопрос", value) for value in suspicious),
+                   cleaned("Вопрос.\n" + tail, "Ответ."),
+                   cleaned("Чистый вопрос", "Чистый ответ"))
+        stats = import_codex(self.input, self.output)
+        self.assertEqual((stats.train, stats.service), (1, 2 * len(suspicious) + 1))
+        self.assertEqual(self.read(), [cleaned("Чистый вопрос", "Чистый ответ")])
+
     def test_preferences_require_explicit_labels_and_drop_opposites(self):
         first = {"prompt": "Как упростить предложение?", "chosen": "Убрать повтор.",
                  "rejected": "Добавить повтор."}

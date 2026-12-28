@@ -14,12 +14,25 @@ import unicodedata
 _SERVICE = re.compile(
     r"<\s*/?\s*(?:environment_context|instructions|agents(?:\.md)?|user_instructions|"
     r"developer_instructions|system_prompt|hook_prompt|session_handover|tool_result|tool_call|"
-    r"function_call|tool_output|tool_response|reasoning|analysis|orchestration)\b|"
+    r"function_call|tool_output|tool_response|reasoning|analysis|orchestration|"
+    r"oai-mem-citation|citation_entries|rollout_ids|skill|turn_aborted)\b|"
+    r"^\s*From:[ \t]*STRUCTWORKER_|\[Agent mail\.|"
     r"^\s*(?:#\s*AGENTS\.md\b|You are working inside Orca\b|Message Type:\s*(?:MESSAGE|FINAL_ANSWER)|"
     r"(?:Your )?(?:coordinator.s Orca session ID|Orca session ID|task ID):\s*(?:orca_session_id|task_)|"
     r"=== (?:CLI COMMANDS|TASK|SUB-DISPATCH) ===)|"
     r"\borca\s+orchestration\s+(?:send|ask|reply|worker-start|task-update)\b",
     re.IGNORECASE | re.MULTILINE,
+)
+# Require one complete block at the end, with each wrapper on its own line.
+# Any unremoved citation marker is handled by the service filter.
+_MEMORY_TAIL = re.compile(
+    r"^[ \t]*<oai-mem-citation>[ \t]*\r?\n"
+    r"[ \t]*<citation_entries>[ \t]*\r?\n[^<>]*"
+    r"^[ \t]*</citation_entries>[ \t]*\r?\n"
+    r"[ \t]*<rollout_ids>[ \t]*\r?\n[^<>]*"
+    r"^[ \t]*</rollout_ids>[ \t]*\r?\n"
+    r"[ \t]*</oai-mem-citation>\s*\Z",
+    re.MULTILINE,
 )
 _SENSITIVE = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----|"
@@ -214,7 +227,15 @@ def _append_chat(messages, session, chats, stats):
                 or message.get("phase") not in (None, "final_answer")):
             stats.invalid += 1
             return
-        clean.append({"role": role, "content": message["content"]})
+        content = message["content"]
+        if role == "assistant":
+            tail = _MEMORY_TAIL.search(content)
+            if tail:
+                content = content[:tail.start()].rstrip()
+                if not content:
+                    stats.service += 1
+                    return
+        clean.append({"role": role, "content": content})
     if _texts_allowed((message["content"] for message in clean), stats):
         chats.append((session, clean))
 
