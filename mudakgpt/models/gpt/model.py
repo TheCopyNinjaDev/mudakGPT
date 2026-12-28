@@ -27,7 +27,10 @@ class GPTBackbone(Module):
         else:
             self.position_embedding = PositionalEmbedding(config.max_seq_len, dim)
         self.blocks = [
-            TransformerBlock(dim, config.num_heads, config.hidden_dim, norm_layer, rope, config.ffn_type)
+            TransformerBlock(
+                dim, config.num_heads, config.hidden_dim, norm_layer, rope, config.ffn_type,
+                num_kv_heads=config.num_kv_heads,
+            )
             for _ in range(config.num_layers)
         ]
         self.final_norm = norm_layer(dim)
