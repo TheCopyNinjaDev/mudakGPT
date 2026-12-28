@@ -56,6 +56,7 @@ class ReinforceTests(unittest.TestCase):
         self.assertGreater(sign * (after[action] - before[action]), 0)
         self.assertAlmostEqual(result["loss"], -sign * np.log(before[action]))
         self.assertEqual(result["mean_reward"], sign)
+        self.assertEqual(result["updated"], 1)
         self.assertGreater(result["grad_norm"], 0)
 
     def test_positive_reward_increases_sample_probability(self):
@@ -102,6 +103,29 @@ class ReinforceTests(unittest.TestCase):
         norm = np.sqrt(sum(np.sum(grad ** 2) for _, grad in self.model.parameters()))
         self.assertLessEqual(norm, 0.1 + 1e-12)
 
+    def test_numpy_equal_rewards_skip_adamw_after_update(self):
+        self.optimizer.weight_decay = 0.1
+        rl_step(self.model, self.optimizer, self.tokenizer, PROMPT,
+                lambda _: 1, max_new_tokens=1, num_samples=1)
+        self.assertEqual(self.optimizer.t, 1)
+        self.assertTrue(any(np.any(moment) for moment in self.optimizer.m))
+        params = self.model.parameters()
+        before = [weight.copy() for weight, _ in params]
+
+        metrics = rl_step(self.model, self.optimizer, self.tokenizer, PROMPT,
+                          lambda _: 0.7, max_new_tokens=1, num_samples=3)
+
+        self.assertEqual(self.optimizer.t, 1)
+        for expected, (weight, gradient) in zip(before, params, strict=True):
+            np.testing.assert_array_equal(weight, expected)
+            np.testing.assert_array_equal(gradient, 0)
+        self.assertEqual(metrics["updated"], 0)
+        self.assertEqual(metrics["loss"], 0)
+        self.assertEqual(metrics["grad_norm"], 0)
+        self.assertAlmostEqual(metrics["mean_reward"], 0.7)
+        self.assertEqual(metrics["num_samples"], 3)
+        self.assertEqual(metrics["mean_response_tokens"], 1)
+
     def test_invalid_reward_and_full_context_do_not_step(self):
         with self.assertRaisesRegex(ValueError, "finite"):
             rl_step(self.model, self.optimizer, self.tokenizer, PROMPT, lambda _: np.nan)
@@ -144,3 +168,22 @@ class ReinforceTests(unittest.TestCase):
                 self.assertLess(policy(logits)[action], 1 / 3)
                 np.testing.assert_array_equal(logits[3:], [100., 100.])
                 self.assertAlmostEqual(metrics["loss"], -np.log(3), places=6)
+                self.assertEqual(metrics["updated"], 1)
+
+                optimizer.param_groups[0]["weight_decay"] = 0.1
+                state = optimizer.state[model.logits]
+                self.assertEqual(state["step"].item(), 1)
+                self.assertTrue(state["exp_avg"].any().item())
+                before = model.logits.detach().clone()
+
+                skipped = rl_step(model, optimizer, self.tokenizer, PROMPT,
+                                  lambda _: 0.7, max_new_tokens=1, num_samples=3)
+
+                self.assertEqual(state["step"].item(), 1)
+                torch.testing.assert_close(model.logits, before, rtol=0, atol=0)
+                self.assertIsNone(model.logits.grad)
+                self.assertEqual(skipped["updated"], 0)
+                self.assertEqual(skipped["loss"], 0)
+                self.assertEqual(skipped["grad_norm"], 0)
+                self.assertAlmostEqual(skipped["mean_reward"], 0.7)
+                self.assertEqual(skipped["num_samples"], 3)

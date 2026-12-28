@@ -54,6 +54,8 @@ def _numpy_step(model, optimizer, prompt, allowed, collect, max_norm):
 
     responses, mean, advantages = collect(sample)
     model.zero_grad()
+    if not np.any(advantages):
+        return _metrics(responses, 0.0, mean, 0.0, updated=0)
     loss = 0.0
     for tokens, advantage in zip(responses, advantages, strict=True):
         logits = model.forward(np.asarray(prompt + tokens[:-1], dtype=np.int64))
@@ -71,7 +73,7 @@ def _numpy_step(model, optimizer, prompt, allowed, collect, max_norm):
     _check_loss(loss)
     norm = clip_grad_norm(model.parameters(), max_norm if max_norm is not None else np.finfo(float).max)
     optimizer.step()
-    return _metrics(responses, loss, mean, norm)
+    return _metrics(responses, loss, mean, norm, updated=1)
 
 
 def _torch_step(model, optimizer, prompt, allowed, collect, max_norm):
@@ -95,6 +97,8 @@ def _torch_step(model, optimizer, prompt, allowed, collect, max_norm):
         responses, mean, advantages = collect(sample)
 
     optimizer.zero_grad(set_to_none=True)
+    if not np.any(advantages):
+        return _metrics(responses, 0.0, mean, 0.0, updated=0)
     loss = 0.0
     with torch.enable_grad():
         for tokens, advantage in zip(responses, advantages, strict=True):
@@ -110,7 +114,7 @@ def _torch_step(model, optimizer, prompt, allowed, collect, max_norm):
         model.parameters(), max_norm if max_norm is not None else float("inf"), error_if_nonfinite=True
     ).item()
     optimizer.step()
-    return _metrics(responses, loss, mean, norm)
+    return _metrics(responses, loss, mean, norm, updated=1)
 
 
 def _check_loss(loss):
@@ -118,9 +122,10 @@ def _check_loss(loss):
         raise FloatingPointError("Non-finite policy loss. Optimizer step cancelled.")
 
 
-def _metrics(responses, loss, mean, norm):
+def _metrics(responses, loss, mean, norm, *, updated):
     return {
         "loss": loss,
+        "updated": updated,
         "mean_reward": mean,
         "grad_norm": norm,
         "mean_response_tokens": sum(map(len, responses)) / len(responses),
@@ -132,7 +137,7 @@ def rl_step(
     model, optimizer, tokenizer, prompt_ids, reward_fn,
     *, max_new_tokens=32, num_samples=4, max_grad_norm=None,
 ) -> dict:
-    """Sample fresh responses and perform one REINFORCE optimizer update."""
+    """Sample fresh responses and perform a REINFORCE update when advantages are nonzero."""
     if (
         not isinstance(prompt_ids, np.ndarray) or prompt_ids.dtype != np.int64
         or prompt_ids.ndim != 1 or not prompt_ids.size
