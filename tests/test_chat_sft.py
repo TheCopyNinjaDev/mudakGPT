@@ -141,6 +141,40 @@ class ChatSFTTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(iter_sft_examples(tokenizer, messages[::-1], 16))
 
+    def test_boundary_windows_keep_question_and_cover_targets_once(self):
+        tokenizer = Tokenizer("")
+        _, tokenizer = prepare_chat_model(tiny_model(tokenizer), tokenizer)
+        question = "Which?"
+        prompt = encode_prompt(tokenizer, question)
+        size = 12
+        # Counts include EOS. At 4 the shifted pair fits exactly.
+        for answer_size in (3, 4, 5, size - 2, size - 1, size, size + 1):
+            with self.subTest(answer_size=answer_size):
+                answer = "abcdefghijkl"[:answer_size - 1]
+                messages = [
+                    {"role": "user", "content": question},
+                    {"role": "assistant", "content": answer},
+                ]
+                examples = list(iter_sft_examples(tokenizer, messages, size))
+                x, _, mask = examples[0]
+                context = x[:np.flatnonzero(mask)[0] + 1]
+                if answer_size <= 4:
+                    self.assertEqual(len(examples), 1)
+                    np.testing.assert_array_equal(context, prompt)
+                else:
+                    self.assertGreater(len(examples), 1)
+                    self.assertIn(ord("?"), context)
+                    self.assertEqual(context[-1], tokenizer.assistant_token_id)
+                    np.testing.assert_array_equal(context, prompt[-len(context):])
+                response = encode_response(tokenizer, answer)
+                np.testing.assert_array_equal(
+                    np.concatenate([y[m] for _, y, m in examples]), response,
+                )
+                np.testing.assert_array_equal(
+                    np.concatenate([x[m] for x, _, m in examples]),
+                    [tokenizer.assistant_token_id, *response[:-1]],
+                )
+
     def test_masked_loss_and_numerical_gradient(self):
         logits = np.array([[[1., 2., 4.], [np.nan, 0., 0.]], [[8., 2., 0.], [4., 1., 3.]]])
         targets = np.array([[2, -100], [1, 0]])

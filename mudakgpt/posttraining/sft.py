@@ -35,9 +35,12 @@ def iter_sft_examples(
         response = encode_response(tokenizer, assistant["content"])
         prefix = np.concatenate((history, prompt))
         tokens = np.concatenate((prefix, response))
-        # Reserve context for long responses. Every continuation can still see
-        # preceding response tokens, including the input that predicts its first target.
-        chunk_size = max_seq_len if len(response) <= max_seq_len else max(1, max_seq_len // 2)
+        # The last prompt token is the input that predicts the first target.
+        # When the pair overflows, reserve space for earlier prompt tokens too.
+        chunk_size = max_seq_len
+        if len(prompt) + len(response) - 1 > max_seq_len:
+            context_slots = min(len(prompt) - 1, max(2, max_seq_len // 2), max_seq_len - 1)
+            chunk_size = max(1, min(max_seq_len - context_slots, len(response) - 1))
         for start in range(len(prefix), len(tokens), chunk_size):
             end = min(start + chunk_size, len(tokens))
             window = tokens[max(0, end - max_seq_len - 1):end]
