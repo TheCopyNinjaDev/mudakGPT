@@ -221,3 +221,8 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Private chat exports and local training artifacts
+/private/
+/runs/
+*.jsonl
